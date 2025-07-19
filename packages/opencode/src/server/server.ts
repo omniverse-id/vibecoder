@@ -17,6 +17,7 @@ import { File } from "../file"
 import { LSP } from "../lsp"
 import { MessageV2 } from "../session/message-v2"
 import { Mode } from "../session/mode"
+import { Scalar } from '@scalar/hono-api-reference'
 
 const ERRORS = {
   400: {
@@ -80,6 +81,7 @@ export namespace Server {
           },
         }),
       )
+      .get("/scalar", Scalar({ url: "/doc" }))
       .get(
         "/event",
         describeRoute({

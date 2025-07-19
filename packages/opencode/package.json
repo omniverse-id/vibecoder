@@ -31,6 +31,7 @@
     "@hono/zod-validator": "0.4.2",
     "@modelcontextprotocol/sdk": "1.15.1",
     "@openauthjs/openauth": "0.4.3",
+    "@scalar/hono-api-reference": "0.9.9",
     "ai": "catalog:",
     "decimal.js": "10.5.0",
     "diff": "8.0.2",
