@@ -1287,6 +1287,7 @@ type Session struct {
 	Title    string        `json:"title,required"`
 	Version  string        `json:"version,required"`
 	ParentID string        `json:"parentID"`
+	Pinned   bool          `json:"pinned"`
 	Revert   SessionRevert `json:"revert"`
 	Share    SessionShare  `json:"share"`
 	JSON     sessionJSON   `json:"-"`
@@ -1299,6 +1300,7 @@ type sessionJSON struct {
 	Title       apijson.Field
 	Version     apijson.Field
 	ParentID    apijson.Field
+	Pinned      apijson.Field
 	Revert      apijson.Field
 	Share       apijson.Field
 	raw         string
@@ -2324,10 +2326,6 @@ func (r sessionMessagesResponseJSON) RawJSON() string {
 	return r.raw
 }
 
-type SessionUpdateParams struct {
-	Title param.Field[string] `json:"title"`
-}
-
 func (r SessionUpdateParams) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
@@ -2423,3 +2421,10 @@ type SessionSummarizeParams struct {
 func (r SessionSummarizeParams) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
+
+type SessionUpdateParams struct {
+	Title  param.Field[string] `json:"title"`
+	Pinned param.Field[bool]   `json:"pinned"`
+}
+
+

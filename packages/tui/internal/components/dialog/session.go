@@ -27,9 +27,11 @@ type SessionDialog interface {
 
 // sessionItem is a custom list item for sessions that can show delete confirmation
 type sessionItem struct {
+	id                 string
 	title              string
 	isDeleteConfirming bool
 	isCurrentSession   bool
+	isPinned           bool
 }
 
 func (s sessionItem) Render(
@@ -44,10 +46,31 @@ func (s sessionItem) Render(
 	if s.isDeleteConfirming {
 		text = "Press again to confirm delete"
 	} else {
-		if s.isCurrentSession {
-			text = "● " + s.title
+		prefix := ""
+		if s.isPinned {
+			if selected {
+				// When selected, use plain text to avoid color conflicts
+				prefix = "● "
+			} else {
+				// When not selected, use Success color for the pin dot
+				prefix = styles.NewStyle().Foreground(t.Success()).Render("● ")
+			}
+		}
+
+		// Apply normal text color to title for non-selected items
+		var styledTitle string
+		if selected {
+			styledTitle = s.title
 		} else {
-			text = s.title
+			textStyle := styles.NewStyle().Foreground(t.Text()).Render
+			styledTitle = textStyle(s.title)
+		}
+
+		if s.isCurrentSession {
+			// For current session, only show the current session dot, hide pin dot
+			text = "● " + styledTitle
+		} else {
+			text = prefix + styledTitle
 		}
 	}
 
@@ -104,16 +127,17 @@ func (s sessionItem) Selectable() bool {
 }
 
 type sessionDialog struct {
-	width              int
-	height             int
-	modal              *modal.Modal
-	sessions           []opencode.Session
-	list               list.List[sessionItem]
-	app                *app.App
-	deleteConfirmation int // -1 means no confirmation, >= 0 means confirming deletion of session at this index
-	renameMode         bool
-	renameInput        textinput.Model
-	renameIndex        int // index of session being renamed
+	width      int
+	height     int
+	modal      *modal.Modal
+	sessions   []opencode.Session
+	list       list.List[sessionItem]
+	app        *app.App
+	confirmID  string // session ID for delete confirmation, empty means no confirmation
+	renameMode bool
+	input      textinput.Model
+	index      int  // index of session being renamed
+	pinnedOnly bool // true = show only pinned sessions, false = show all sessions
 }
 
 func (s *sessionDialog) Init() tea.Cmd {
@@ -130,18 +154,18 @@ func (s *sessionDialog) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if s.renameMode {
 			switch msg.String() {
 			case "enter":
-				if _, idx := s.list.GetSelectedItem(); idx >= 0 && idx < len(s.sessions) && idx == s.renameIndex {
-					newTitle := s.renameInput.Value()
-					if strings.TrimSpace(newTitle) != "" {
-						sessionToUpdate := s.sessions[idx]
+				if _, idx := s.list.GetSelectedItem(); idx >= 0 && idx < len(s.sessions) && idx == s.index {
+					title := s.input.Value()
+					if strings.TrimSpace(title) != "" {
+						session := s.sessions[idx]
 						return s, tea.Sequence(
 							func() tea.Msg {
 								ctx := context.Background()
-								err := s.app.UpdateSession(ctx, sessionToUpdate.ID, newTitle)
+								err := s.app.UpdateSession(ctx, session.ID, title)
 								if err != nil {
 									return toast.NewErrorToast("Failed to rename session: " + err.Error())()
 								}
-								s.sessions[idx].Title = newTitle
+								s.sessions[idx].Title = title
 								s.renameMode = false
 								s.modal.SetTitle("Switch Session")
 								s.updateListItems()
@@ -156,22 +180,21 @@ func (s *sessionDialog) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return s, nil
 			default:
 				var cmd tea.Cmd
-				s.renameInput, cmd = s.renameInput.Update(msg)
+				s.input, cmd = s.input.Update(msg)
 				return s, cmd
 			}
 		} else {
 			switch msg.String() {
 			case "enter":
-				if s.deleteConfirmation >= 0 {
-					s.deleteConfirmation = -1
+				if s.confirmID != "" {
+					s.confirmID = ""
 					s.updateListItems()
 					return s, nil
 				}
-				if _, idx := s.list.GetSelectedItem(); idx >= 0 && idx < len(s.sessions) {
-					selectedSession := s.sessions[idx]
+				if session := s.getSelectedSession(); session != nil {
 					return s, tea.Sequence(
 						util.CmdHandler(modal.CloseModalMsg{}),
-						util.CmdHandler(app.SessionSelectedMsg(&selectedSession)),
+						util.CmdHandler(app.SessionSelectedMsg(session)),
 					)
 				}
 			case "n":
@@ -180,38 +203,85 @@ func (s *sessionDialog) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					util.CmdHandler(app.SessionClearedMsg{}),
 				)
 			case "r":
-				if _, idx := s.list.GetSelectedItem(); idx >= 0 && idx < len(s.sessions) {
+				if session := s.getSelectedSession(); session != nil {
 					s.renameMode = true
-					s.renameIndex = idx
-					s.setupRenameInput(s.sessions[idx].Title)
+					// Store the session ID instead of index for rename
+					for i, sess := range s.sessions {
+						if sess.ID == session.ID {
+							s.index = i
+							break
+						}
+					}
+					s.setupRenameInput(session.Title)
 					s.modal.SetTitle("Rename Session")
 					s.updateListItems()
 					return s, textinput.Blink
 				}
+			case "b":
+				if session := s.getSelectedSession(); session != nil {
+					newPinnedState := !session.Pinned
+					return s, tea.Sequence(
+						func() tea.Msg {
+							ctx := context.Background()
+							err := s.app.PinSession(ctx, session.ID, newPinnedState)
+							if err != nil {
+								return toast.NewErrorToast("Failed to pin/unpin session: " + err.Error())()
+							}
+							// Update the session in the main sessions list
+							for i := range s.sessions {
+								if s.sessions[i].ID == session.ID {
+									s.sessions[i].Pinned = newPinnedState
+									break
+								}
+							}
+							s.updateListItems()
+							pinText := "pinned"
+							if !newPinnedState {
+								pinText = "unpinned"
+							}
+							return toast.NewSuccessToast("Session " + pinText + " successfully")()
+						},
+					)
+				}
+			case "tab":
+				s.pinnedOnly = !s.pinnedOnly
+				if s.pinnedOnly {
+					s.modal.SetTitle("Switch Session (bookmarks)")
+				}
+				if !s.pinnedOnly {
+					s.modal.SetTitle("Switch Session")
+				}
+				s.updateListItems()
+				return s, nil
 			case "x", "delete", "backspace":
-				if _, idx := s.list.GetSelectedItem(); idx >= 0 && idx < len(s.sessions) {
-					if s.deleteConfirmation == idx {
+				if session := s.getSelectedSession(); session != nil {
+					if s.confirmID == session.ID {
 						// Second press - actually delete the session
-						sessionToDelete := s.sessions[idx]
 						return s, tea.Sequence(
 							func() tea.Msg {
-								s.sessions = slices.Delete(s.sessions, idx, idx+1)
-								s.deleteConfirmation = -1
+								// Remove from sessions list
+								for i, sess := range s.sessions {
+									if sess.ID == session.ID {
+										s.sessions = slices.Delete(s.sessions, i, i+1)
+										break
+									}
+								}
+								s.confirmID = ""
 								s.updateListItems()
 								return nil
 							},
-							s.deleteSession(sessionToDelete.ID),
+							s.deleteSession(session.ID),
 						)
 					} else {
 						// First press - enter delete confirmation mode
-						s.deleteConfirmation = idx
+						s.confirmID = session.ID
 						s.updateListItems()
 						return s, nil
 					}
 				}
 			case "esc":
-				if s.deleteConfirmation >= 0 {
-					s.deleteConfirmation = -1
+				if s.confirmID != "" {
+					s.confirmID = ""
 					s.updateListItems()
 					return s, nil
 				}
@@ -232,7 +302,7 @@ func (s *sessionDialog) Render(background string) string {
 	if s.renameMode {
 		// Show rename input instead of list
 		t := theme.CurrentTheme()
-		renameView := s.renameInput.View()
+		renameView := s.input.View()
 
 		mutedStyle := styles.NewStyle().Foreground(t.TextMuted()).Background(t.BackgroundPanel()).Render
 		helpText := mutedStyle("Enter to confirm, Esc to cancel")
@@ -245,11 +315,12 @@ func (s *sessionDialog) Render(background string) string {
 	listView := s.list.View()
 
 	t := theme.CurrentTheme()
-	keyStyle := styles.NewStyle().Foreground(t.Text()).Background(t.BackgroundPanel()).Render
+	// Use warning color for shortcut keys to make them stand out
+	keyStyle := styles.NewStyle().Foreground(t.Warning()).Background(t.BackgroundPanel()).Render
 	mutedStyle := styles.NewStyle().Foreground(t.TextMuted()).Background(t.BackgroundPanel()).Render
 
-	leftHelp := keyStyle("n") + mutedStyle(" new session") + " " + keyStyle("r") + mutedStyle(" rename")
-	rightHelp := keyStyle("x/del") + mutedStyle(" delete session")
+	leftHelp := keyStyle("n") + mutedStyle(" new") + "   " + keyStyle("r") + mutedStyle(" rename") + "   " + keyStyle("b") + mutedStyle(" bookmark") + "   " + keyStyle("tab") + mutedStyle(" filter")
+	rightHelp := keyStyle("x/del") + mutedStyle(" delete")
 
 	bgColor := t.BackgroundPanel()
 	helpText := layout.Render(layout.FlexOptions{
@@ -272,47 +343,87 @@ func (s *sessionDialog) setupRenameInput(currentTitle string) {
 	textColor := t.Text()
 	textMutedColor := t.TextMuted()
 
-	s.renameInput = textinput.New()
-	s.renameInput.SetValue(currentTitle)
-	s.renameInput.Focus()
-	s.renameInput.CharLimit = 100
-	s.renameInput.SetWidth(layout.Current.Container.Width - 20)
+	s.input = textinput.New()
+	s.input.SetValue(currentTitle)
+	s.input.Focus()
+	s.input.CharLimit = 100
+	s.input.SetWidth(layout.Current.Container.Width - 20)
 
-	s.renameInput.Styles.Blurred.Placeholder = styles.NewStyle().
+	s.input.Styles.Blurred.Placeholder = styles.NewStyle().
 		Foreground(textMutedColor).
 		Background(bgColor).
 		Lipgloss()
-	s.renameInput.Styles.Blurred.Text = styles.NewStyle().
+	s.input.Styles.Blurred.Text = styles.NewStyle().
 		Foreground(textColor).
 		Background(bgColor).
 		Lipgloss()
-	s.renameInput.Styles.Focused.Placeholder = styles.NewStyle().
+	s.input.Styles.Focused.Placeholder = styles.NewStyle().
 		Foreground(textMutedColor).
 		Background(bgColor).
 		Lipgloss()
-	s.renameInput.Styles.Focused.Text = styles.NewStyle().
+	s.input.Styles.Focused.Text = styles.NewStyle().
 		Foreground(textColor).
 		Background(bgColor).
 		Lipgloss()
-	s.renameInput.Styles.Focused.Prompt = styles.NewStyle().
+	s.input.Styles.Focused.Prompt = styles.NewStyle().
 		Background(bgColor).
 		Lipgloss()
 }
 
+func (s *sessionDialog) getSelectedSession() *opencode.Session {
+	item, idx := s.list.GetSelectedItem()
+	if idx < 0 {
+		return nil
+	}
+
+	// Find the session by ID
+	for i := range s.sessions {
+		if s.sessions[i].ID == item.id {
+			return &s.sessions[i]
+		}
+	}
+	return nil
+}
+
 func (s *sessionDialog) updateListItems() {
-	_, currentIdx := s.list.GetSelectedItem()
+	_, idx := s.list.GetSelectedItem()
+
+	// Filter sessions based on pinned view mode
+	var filtered []opencode.Session
+	if s.pinnedOnly {
+		for _, sess := range s.sessions {
+			if sess.Pinned {
+				filtered = append(filtered, sess)
+			}
+		}
+		// Only sort in pinned-only view - sort by title
+		slices.SortFunc(filtered, func(a, b opencode.Session) int {
+			return strings.Compare(a.Title, b.Title)
+		})
+	} else {
+		// In regular view, maintain original order (no sorting)
+		filtered = s.sessions
+	}
 
 	var items []sessionItem
-	for i, sess := range s.sessions {
+	for _, sess := range filtered {
 		item := sessionItem{
+			id:                 sess.ID,
 			title:              sess.Title,
-			isDeleteConfirming: s.deleteConfirmation == i,
+			isDeleteConfirming: s.confirmID == sess.ID,
 			isCurrentSession:   s.app.Session != nil && s.app.Session.ID == sess.ID,
+			isPinned:           sess.Pinned,
 		}
 		items = append(items, item)
 	}
 	s.list.SetItems(items)
-	s.list.SetSelectedIndex(currentIdx)
+
+	// Adjust selected index if necessary
+	if idx >= len(items) && len(items) > 0 {
+		s.list.SetSelectedIndex(len(items) - 1)
+	} else {
+		s.list.SetSelectedIndex(idx)
+	}
 }
 
 func (s *sessionDialog) deleteSession(sessionID string) tea.Cmd {
@@ -348,17 +459,19 @@ func (s *sessionDialog) Close() tea.Cmd {
 func NewSessionDialog(app *app.App) SessionDialog {
 	sessions, _ := app.ListSessions(context.Background())
 
-	var filteredSessions []opencode.Session
+	var filtered []opencode.Session
 	var items []sessionItem
 	for _, sess := range sessions {
 		if sess.ParentID != "" {
 			continue
 		}
-		filteredSessions = append(filteredSessions, sess)
+		filtered = append(filtered, sess)
 		items = append(items, sessionItem{
+			id:                 sess.ID,
 			title:              sess.Title,
 			isDeleteConfirming: false,
 			isCurrentSession:   app.Session != nil && app.Session.ID == sess.ID,
+			isPinned:           sess.Pinned,
 		})
 	}
 
@@ -379,12 +492,13 @@ func NewSessionDialog(app *app.App) SessionDialog {
 	listComponent.SetMaxWidth(layout.Current.Container.Width - 12)
 
 	return &sessionDialog{
-		sessions:           filteredSessions,
-		list:               listComponent,
-		app:                app,
-		deleteConfirmation: -1,
-		renameMode:         false,
-		renameIndex:        -1,
+		sessions:   filtered,
+		list:       listComponent,
+		app:        app,
+		confirmID:  "",
+		renameMode: false,
+		index:      -1,
+		pinnedOnly: false,
 		modal: modal.New(
 			modal.WithTitle("Switch Session"),
 			modal.WithMaxWidth(layout.Current.Container.Width-8),
