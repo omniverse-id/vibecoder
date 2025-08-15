@@ -20,6 +20,8 @@ import { callTui, TuiRoute } from "./tui"
 import { Permission } from "../permission"
 import { lazy } from "../util/lazy"
 import { Agent } from "../agent/agent"
+import { ToolRegistry } from "../tool/registry"
+import { MCP } from "../mcp"
 import { Auth } from "../auth"
 
 const ERRORS = {
@@ -713,6 +715,79 @@ export namespace Server {
         },
       )
       .get(
+        "/session/:id/overrides",
+        describeRoute({
+          description: "Get session overrides for all agents (tools and subagents)",
+          operationId: "session.getAllOverrides",
+          responses: {
+            200: {
+              description: "Overrides for all agents in the session",
+              content: {
+                "application/json": {
+                  schema: resolver(
+                    z.record(
+                      z.string(),
+                      z.object({
+                        tools: z.record(z.string(), z.boolean()).default({}),
+                        agents: z.record(z.string(), z.boolean()).default({}),
+                      }),
+                    ),
+                  ),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id: sessionID } = c.req.valid("param")
+          const allOverrides = Session.getAllOverrides(sessionID)
+          return c.json(allOverrides)
+        },
+      )
+      .put(
+        "/session/:id/:agent/overrides",
+        describeRoute({
+          description: "Set session overrides for a specific agent (tools and subagents)",
+          operationId: "session.setOverrides",
+          responses: {
+            200: {
+              description: "Overrides updated successfully",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+            agent: z.string(),
+          }),
+        ),
+        zValidator(
+          "json",
+          z.object({
+            tools: z.record(z.string(), z.boolean()).optional(),
+            agents: z.record(z.string(), z.boolean()).optional(),
+          }),
+        ),
+        async (c) => {
+          const { id: sessionID, agent } = c.req.valid("param")
+          const { tools, agents } = c.req.valid("json")
+          await Session.setOverrides(sessionID, agent, { tools, agents })
+          return c.json(true)
+        },
+      )
+      .get(
         "/config/providers",
         describeRoute({
           description: "List all providers",
@@ -962,6 +1037,38 @@ export namespace Server {
         async (c) => {
           const modes = await Agent.list()
           return c.json(modes)
+        },
+      )
+      .get(
+        "/app/tools",
+        describeRoute({
+          description: "List all available tools",
+          operationId: "app.tools",
+          responses: {
+            200: {
+              description: "List of tools",
+              content: {
+                "application/json": {
+                  schema: resolver(
+                    z.record(
+                      z.string(),
+                      z.object({
+                        name: z.string(),
+                        description: z.string().optional(),
+                        source: z.enum(["builtin", "mcp"]),
+                        defaultEnabled: z.boolean().optional().default(true),
+                      }),
+                    ),
+                  ),
+                },
+              },
+            },
+          },
+        }),
+        async (c) => {
+          const builtin = await ToolRegistry.getToolInfo()
+          const mcp = await MCP.getToolInfo()
+          return c.json({ ...builtin, ...mcp })
         },
       )
       .post(
