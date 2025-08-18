@@ -689,6 +689,9 @@ func (a Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dialog.ThemeSelectedMsg:
 		a.app.State.Theme = msg.ThemeName
 		cmds = append(cmds, a.app.SaveState())
+	case dialog.ScratchpadUpdatedMsg:
+		// Handle scratchpad content updates
+		cmds = append(cmds, a.handleScratchpadUpdate(msg.Content))
 	case toast.ShowToastMsg:
 		tm, cmd := a.toastManager.Update(msg)
 		a.toastManager = tm
@@ -1389,6 +1392,18 @@ func (a Model) executeCommand(command commands.Command) (tea.Model, tea.Cmd) {
 		a.modal = themeDialog
 	case commands.ProjectInitCommand:
 		cmds = append(cmds, a.app.InitializeProject(context.Background()))
+	case commands.ScratchpadOpenCommand:
+		// Load system scratch content from server first
+		var scratchpadContent string
+		if a.app.Session != nil && a.app.Session.ID != "" {
+			a.app.LoadSessionScratchpad(context.Background())
+			scratchpadContent = a.app.GetSessionScratchpad()
+		} else {
+			scratchpadContent = a.app.State.HomescreenScratchpad
+		}
+		scratchpadDialog := dialog.NewScratchpadDialog(a.app)
+		scratchpadDialog.SetContent(scratchpadContent)
+		a.modal = scratchpadDialog
 	case commands.InputClearCommand:
 		if a.editor.Value() == "" {
 			return a, nil
@@ -1525,4 +1540,17 @@ func formatConversationToMarkdown(messages []app.Message) string {
 	}
 
 	return builder.String()
+}
+
+// handleScratchpadUpdate handles scratchpad content updates by saving to session
+func (a Model) handleScratchpadUpdate(content string) tea.Cmd {
+	return func() tea.Msg {
+		if a.app.Session != nil && a.app.Session.ID != "" {
+			a.app.SaveSessionScratchpad(content)
+		} else {
+			a.app.State.HomescreenScratchpad = content
+			a.app.SaveState() // persist homescreen system scratch
+		}
+		return nil
+	}
 }

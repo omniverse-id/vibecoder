@@ -86,6 +86,7 @@ export namespace Session {
           diff: z.string().optional(),
         })
         .optional(),
+      scratchpad: z.string().optional(),
     })
     .openapi({
       ref: "Session",

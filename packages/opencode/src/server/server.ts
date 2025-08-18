@@ -751,6 +751,73 @@ export namespace Server {
         },
       )
       .get(
+        "/session/:id/scratchpad",
+        describeRoute({
+          description: "Get session system scratchpad content",
+          operationId: "session.scratchpad.get",
+          responses: {
+            200: {
+              description: "System scratch content",
+              content: {
+                "application/json": {
+                  schema: resolver(z.object({ scratchpad: z.string() })),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string().openapi({ description: "Session ID" }),
+          }),
+        ),
+        async (c) => {
+          const sessionID = c.req.valid("param").id
+          const session = await Session.get(sessionID)
+          return c.json({ scratchpad: session?.scratchpad || "" })
+        },
+      )
+      .put(
+        "/session/:id/scratchpad",
+        describeRoute({
+          description: "Update session system scratchpad content",
+          operationId: "session.scratchpad.update",
+          responses: {
+            200: {
+              description: "System scratch updated successfully",
+              content: {
+                "application/json": {
+                  schema: resolver(Session.Info),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string().openapi({ description: "Session ID" }),
+          }),
+        ),
+        zValidator(
+          "json",
+          z.object({
+            scratchpad: z.string(),
+          }),
+        ),
+        async (c) => {
+          const sessionID = c.req.valid("param").id
+          const { scratchpad } = c.req.valid("json")
+
+          const updatedSession = await Session.update(sessionID, (session) => {
+            session.scratchpad = scratchpad
+          })
+
+          return c.json(updatedSession)
+        },
+      )
+      .get(
         "/config/providers",
         describeRoute({
           description: "List all providers",
