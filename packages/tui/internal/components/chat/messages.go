@@ -39,6 +39,8 @@ type MessagesComponent interface {
 	GotoBottom() (tea.Model, tea.Cmd)
 	CopyLastMessage() (tea.Model, tea.Cmd)
 	UndoLastMessage() (tea.Model, tea.Cmd)
+	UndoLastPart() (tea.Model, tea.Cmd)
+	RedoLastPart() (tea.Model, tea.Cmd)
 	RedoLastMessage() (tea.Model, tea.Cmd)
 	ScrollToMessage(messageID string) (tea.Model, tea.Cmd)
 }
@@ -1179,6 +1181,80 @@ func (m *messagesComponent) UndoLastMessage() (tea.Model, tea.Cmd) {
 			return toast.NewErrorToast("Failed to undo message")()
 		}
 		return app.MessageRevertedMsg{Session: *response, Message: revertedMessage}
+	}
+}
+
+func (m *messagesComponent) UndoLastPart() (tea.Model, tea.Cmd) {
+	// Find the most recent part by traversing messages in reverse
+	getPartID := func(part interface{}) string {
+		switch p := part.(type) {
+		case opencode.ToolPart:
+			return p.ID
+		case opencode.TextPart:
+			return p.ID
+		case opencode.FilePart:
+			return p.ID
+		case opencode.AgentPart:
+			return p.ID
+		case opencode.ReasoningPart:
+			return p.ID
+		}
+		return ""
+	}
+
+	getMessageID := func(info interface{}) string {
+		switch info := info.(type) {
+		case opencode.UserMessage:
+			return info.ID
+		case opencode.AssistantMessage:
+			return info.ID
+		}
+		return ""
+	}
+
+	for i := len(m.app.Messages) - 1; i >= 0; i-- {
+		message := m.app.Messages[i]
+		for j := len(message.Parts) - 1; j >= 0; j-- {
+			if partID := getPartID(message.Parts[j]); partID != "" {
+				messageID := getMessageID(message.Info)
+				return m, func() tea.Msg {
+					response, err := m.app.Client.Session.Revert(
+						context.Background(),
+						m.app.Session.ID,
+						opencode.SessionRevertParams{
+							MessageID: opencode.F(messageID),
+							PartID:    opencode.F(partID),
+						},
+					)
+					if err != nil {
+						slog.Error("Failed to undo part", "error", err)
+						return toast.NewErrorToast("Failed to undo part")
+					}
+					if response == nil {
+						return toast.NewErrorToast("Failed to undo part")
+					}
+					return app.MessageRevertedMsg{Session: *response, Message: message}
+				}
+			}
+		}
+	}
+
+	return m, func() tea.Msg {
+		return toast.NewErrorToast("No part to undo")
+	}
+}
+
+func (m *messagesComponent) RedoLastPart() (tea.Model, tea.Cmd) {
+	return m, func() tea.Msg {
+		response, err := m.app.Client.Session.Unrevert(context.Background(), m.app.Session.ID)
+		if err != nil {
+			slog.Error("Failed to redo part", "error", err)
+			return toast.NewErrorToast("Failed to redo part")
+		}
+		if response == nil {
+			return toast.NewErrorToast("Failed to redo part")
+		}
+		return app.MessageRevertedMsg{Session: *response, Message: app.Message{}}
 	}
 }
 

@@ -90,6 +90,20 @@ export namespace Session {
           diff: z.string().optional(),
         })
         .optional(),
+      removedParts: z
+        .array(
+          z.object({
+            messageID: z.string(),
+            partID: z.string(),
+            partData: z.any(), // Store the actual part data
+            originalIndex: z.number(), // Store original position in parts array
+            snapshot: z.string().optional(), // Store snapshot hash for reverting code changes
+            diff: z.string().optional(), // Store diff for UI display
+            revertedPatches: z.array(z.any()).optional(), // Store patches that were reverted
+          }),
+        )
+        .optional()
+        .default([]),
     })
     .openapi({
       ref: "Session",
@@ -177,6 +191,7 @@ export namespace Session {
         created: Date.now(),
         updated: Date.now(),
       },
+      removedParts: [],
     }
     log.info("created", result)
     state().sessions.set(result.id, result)
@@ -1581,7 +1596,82 @@ export namespace Session {
   })
   export type RevertInput = z.infer<typeof RevertInput>
 
+  async function removePartFromSession(sessionID: string, messageID: string, partID: string) {
+    const msgs = await messages(sessionID)
+    const targetMessage = msgs.find((msg) => msg.info.id === messageID)
+    if (!targetMessage) {
+      throw new Error(`Message ${messageID} not found`)
+    }
+
+    const targetPartIndex = targetMessage.parts.findIndex((part) => part.id === partID)
+    if (targetPartIndex === -1) {
+      throw new Error(`Part ${partID} not found in message ${messageID}`)
+    }
+    const targetPart = targetMessage.parts[targetPartIndex]
+
+    // Collect patch parts that come after this part to revert file changes
+    const patches: MessageV2.PatchPart[] = []
+    let foundTargetPart = false
+
+    for (const msg of msgs) {
+      for (const part of msg.parts) {
+        if (part.id === partID) {
+          foundTargetPart = true
+          continue
+        }
+        if (foundTargetPart && part.type === "patch") {
+          patches.push(part as MessageV2.PatchPart)
+        }
+      }
+    }
+
+    // Handle file changes if needed
+    let snapshot: string | undefined
+    let diff: string | undefined
+    if (patches.length > 0) {
+      snapshot = await Snapshot.track()
+      await Snapshot.revert(patches)
+      if (snapshot) diff = await Snapshot.diff(snapshot)
+    }
+
+    // Remove the part from the message and storage
+    targetMessage.parts = targetMessage.parts.filter((part) => part.id !== partID)
+    await updateMessage(targetMessage.info)
+    await Storage.remove(`session/part/${sessionID}/${messageID}/${partID}`)
+
+    // Track the removed part for redo functionality
+    await update(sessionID, (draft) => {
+      if (!draft.removedParts) draft.removedParts = []
+      draft.removedParts.push({
+        messageID,
+        partID,
+        partData: targetPart,
+        originalIndex: targetPartIndex,
+        snapshot,
+        diff,
+        revertedPatches: patches,
+      })
+    })
+
+    // Publish event for UI updates
+    await Bus.publish(MessageV2.Event.PartRemoved, {
+      sessionID,
+      messageID,
+      partID,
+    })
+
+    return await get(sessionID)
+  }
+
   export async function revert(input: RevertInput) {
+    log.info("reverting", input)
+
+    // If partID is specified, do part-level revert
+    if (input.partID) {
+      return removePartFromSession(input.sessionID, input.messageID, input.partID)
+    }
+
+    // Original message-level revert logic
     const all = await messages(input.sessionID)
     let lastUser: MessageV2.User | undefined
     const session = await get(input.sessionID)
@@ -1600,12 +1690,11 @@ export namespace Session {
         }
 
         if (!revert) {
-          if ((msg.info.id === input.messageID && !input.partID) || part.id === input.partID) {
+          if (msg.info.id === input.messageID) {
             // if no useful parts left in message, same as reverting whole message
-            const partID = remaining.some((item) => ["text", "tool"].includes(item.type)) ? input.partID : undefined
             revert = {
-              messageID: !partID && lastUser ? lastUser.id : msg.info.id,
-              partID,
+              messageID: lastUser ? lastUser.id : msg.info.id,
+              partID: undefined,
             }
           }
           remaining.push(part)
@@ -1628,6 +1717,33 @@ export namespace Session {
   export async function unrevert(input: { sessionID: string }) {
     log.info("unreverting", input)
     const session = await get(input.sessionID)
+
+    // Check if there are any removed parts to restore (part-level undo)
+    if (session.removedParts?.length > 0) {
+      const removedPart = session.removedParts[session.removedParts.length - 1]
+
+      if (removedPart.snapshot) {
+        await Snapshot.restore(removedPart.snapshot)
+      }
+
+      const msgs = await messages(input.sessionID)
+      const targetMessage = msgs.find((msg) => msg.info.id === removedPart.messageID)
+      if (!targetMessage) {
+        throw new Error(`Message ${removedPart.messageID} not found`)
+      }
+
+      targetMessage.parts.splice(removedPart.originalIndex, 0, removedPart.partData as MessageV2.Part)
+      await updateMessage(targetMessage.info)
+      await updatePart(removedPart.partData as MessageV2.Part)
+
+      await update(input.sessionID, (draft) => {
+        draft.removedParts?.pop()
+      })
+
+      return await get(input.sessionID)
+    }
+
+    // Original message-level unrevert logic
     if (!session.revert) return session
     if (session.revert.snapshot) await Snapshot.restore(session.revert.snapshot)
     const next = await update(input.sessionID, (draft) => {
