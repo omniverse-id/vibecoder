@@ -368,6 +368,10 @@ nav.sidebar ul.top-level > li > details > summary .group-label > span {
   background: var(--color-background-weak) !important;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 .expressive-code .frame {
   box-shadow: none;
 }
