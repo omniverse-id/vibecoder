@@ -6,7 +6,7 @@ import { Switch, Match, createEffect, untrack, ErrorBoundary, createSignal } fro
 import { Installation } from "@/installation"
 import { Global } from "@/global"
 import { DialogProvider, useDialog } from "@tui/ui/dialog"
-import { SDKProvider, useSDK } from "@tui/context/sdk"
+import { SDKProvider, StatefulSDKProvider, useSDK, useStatefulSDK } from "@tui/context/sdk"
 import { SyncProvider, useSync } from "@tui/context/sync"
 import { LocalProvider, useLocal } from "@tui/context/local"
 import { DialogModel } from "@tui/component/dialog-model"
@@ -24,10 +24,10 @@ import { PromptHistoryProvider } from "./component/prompt/history"
 import { DialogAlert } from "./ui/dialog-alert"
 import { ToastProvider, useToast } from "./ui/toast"
 import { ExitProvider, useExit } from "./context/exit"
-import type { SessionRoute } from "./context/route"
 import { Session as SessionApi } from "@/session"
 import { TuiEvent } from "./event"
 import { KVProvider, useKV } from "./context/kv"
+import { Identifier } from "@/id/id"
 
 async function getTerminalBackgroundColor(): Promise<"dark" | "light"> {
   // can't set raw mode if not a TTY
@@ -103,9 +103,9 @@ export function tui(input: {
 
     const routeData: Route | undefined = input.sessionID
       ? {
-          type: "session",
-          sessionID: input.sessionID,
-        }
+        type: "session",
+        sessionID: input.sessionID,
+      }
       : undefined
 
     const onExit = async () => {
@@ -131,17 +131,18 @@ export function tui(input: {
                           <LocalProvider
                             initialModel={input.model}
                             initialAgent={input.agent}
-                            initialPrompt={input.prompt}
                           >
-                            <KeybindProvider>
-                              <DialogProvider>
-                                <CommandProvider>
-                                  <PromptHistoryProvider>
-                                    <App />
-                                  </PromptHistoryProvider>
-                                </CommandProvider>
-                              </DialogProvider>
-                            </KeybindProvider>
+                            <StatefulSDKProvider>
+                              <KeybindProvider>
+                                <DialogProvider>
+                                  <CommandProvider>
+                                    <PromptHistoryProvider>
+                                      <App initialPrompt={input.prompt} />
+                                    </PromptHistoryProvider>
+                                  </CommandProvider>
+                                </DialogProvider>
+                              </KeybindProvider>
+                            </StatefulSDKProvider>
                           </LocalProvider>
                         </ThemeProvider>
                       </SyncProvider>
@@ -163,7 +164,7 @@ export function tui(input: {
   })
 }
 
-function App() {
+function App(props: { initialPrompt?: string }) {
   const route = useRoute()
   const dimensions = useTerminalDimensions()
   const renderer = useRenderer()
@@ -175,9 +176,10 @@ function App() {
   const { event } = useSDK()
   const sync = useSync()
   const toast = useToast()
-  const [sessionExists, setSessionExists] = createSignal(false)
   const { theme, mode, setMode } = useTheme()
   const exit = useExit()
+  const sdk = useSDK()
+  const statefulSDK = useStatefulSDK()
 
   useKeyboard(async (evt) => {
     if (!Installation.isLocal()) return
@@ -192,18 +194,52 @@ function App() {
     }
   })
 
+  const [sessionExists, setSessionExists] = createSignal<boolean | undefined>(undefined)
+
   // Make sure session is valid, otherwise redirect to home
   createEffect(async () => {
+    let sessionExists = false
     if (route.data.type === "session") {
-      const data = route.data as SessionRoute
-      await sync.session.sync(data.sessionID).catch(() => {
-        toast.show({
-          message: `Session not found: ${data.sessionID}`,
-          variant: "error",
+      const data = route.data
+      await sync.session.sync(data.sessionID)
+        .then(() => {
+          sessionExists = true
         })
-        return route.navigate({ type: "home" })
-      })
-      setSessionExists(true)
+        .catch(() => {
+          toast.show({
+            message: `Session not found: ${data.sessionID}`,
+            variant: "error",
+          })
+          return route.navigate({ type: "home" })
+        })
+    }
+    setSessionExists(sessionExists)
+  })
+
+  // Ensure session exists for the initial prompt, if provided
+  createEffect(async () => {
+    if (props.initialPrompt && sessionExists() === false) {
+      const res = await sdk.client.session.create({ throwOnError: true })
+        .catch(() => toast.show({ message: `Failed to create session`, variant: "error" }))
+      if (res)
+        route.navigate({
+          type: "session",
+          sessionID: res.data.id,
+        })
+    }
+  })
+
+  // Send initial prompt if provided, once session is ready
+  createEffect(async () => {
+    if (props.initialPrompt && route.data.type === "session" && sessionExists()) {
+      await statefulSDK.submitPrompt(route.data.sessionID, [
+        {
+          id: Identifier.ascending("part"),
+          type: "text",
+          text: props.initialPrompt,
+        },
+      ])
+        .catch(() => toast.show({ message: `Failed to send prompt`, variant: "error" }))
     }
   })
 
