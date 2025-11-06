@@ -250,6 +250,7 @@ export function Prompt(props: PromptProps) {
   })
 
   sdk.event.on(TuiEvent.PromptAppend.type, (evt) => {
+    input.gotoBufferEnd()
     input.insertText(evt.properties.text)
   })
 
