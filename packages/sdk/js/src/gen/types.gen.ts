@@ -458,6 +458,10 @@ export type Config = {
    * Additional instruction files or patterns to include
    */
   instructions?: Array<string>
+  /**
+   * Custom prompt to use for the /compact command. If not specified, uses the default summarization prompt.
+   */
+  compactPrompt?: string
   layout?: LayoutConfig
   permission?: {
     edit?: "ask" | "allow" | "deny"

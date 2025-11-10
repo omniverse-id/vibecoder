@@ -116,12 +116,14 @@ export namespace SystemPrompt {
     return Promise.all(found).then((result) => result.filter(Boolean))
   }
 
-  export function summarize(providerID: string) {
+  export async function summarize(providerID: string) {
+    const config = await Config.get()
+    const prompt = config.compactPrompt || PROMPT_SUMMARIZE
     switch (providerID) {
       case "anthropic":
-        return [PROMPT_ANTHROPIC_SPOOF.trim(), PROMPT_SUMMARIZE]
+        return [PROMPT_ANTHROPIC_SPOOF.trim(), prompt]
       default:
-        return [PROMPT_SUMMARIZE]
+        return [prompt]
     }
   }
 
