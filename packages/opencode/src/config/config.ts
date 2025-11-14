@@ -585,6 +585,12 @@ export namespace Config {
           },
         ),
       instructions: z.array(z.string()).optional().describe("Additional instruction files or patterns to include"),
+      compactPrompt: z
+        .string()
+        .optional()
+        .describe(
+          "Custom prompt to use for the /compact command. If not specified, uses the default summarization prompt.",
+        ),
       layout: Layout.optional().describe("@deprecated Always uses stretch layout."),
       permission: z
         .object({

@@ -103,7 +103,7 @@ export namespace SessionCompaction {
     const toSummarize = await MessageV2.filterCompacted(MessageV2.stream(input.sessionID))
     const model = await Provider.getModel(input.providerID, input.modelID)
     const system = [
-      ...SystemPrompt.summarize(model.providerID),
+      ...(await SystemPrompt.summarize(model.providerID)),
       ...(await SystemPrompt.environment()),
       ...(await SystemPrompt.custom()),
     ]
