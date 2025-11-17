@@ -28,6 +28,12 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       provider: Provider[]
       agent: Agent[]
       command: Command[]
+      pluginCommand: Array<{
+        name: string
+        description: string
+        aliases?: string[]
+        sessionOnly?: boolean
+      }>
       permission: {
         [sessionID: string]: Permission[]
       }
@@ -56,6 +62,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       agent: [],
       permission: {},
       command: [],
+      pluginCommand: [],
       provider: [],
       session: [],
       session_diff: {},
@@ -237,6 +244,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
               ),
             ),
             sdk.client.command.list().then((x) => setStore("command", x.data ?? [])),
+            sdk.client.pluginCommand.list().then((x) => setStore("pluginCommand", x.data ?? [])),
             sdk.client.lsp.status().then((x) => setStore("lsp", x.data!)),
             sdk.client.mcp.status().then((x) => setStore("mcp", x.data!)),
             sdk.client.formatter.status().then((x) => setStore("formatter", x.data!)),
