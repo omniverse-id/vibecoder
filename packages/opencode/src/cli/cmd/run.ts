@@ -10,6 +10,7 @@ import { select } from "@clack/prompts"
 import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk"
 import { Server } from "../../server/server"
 import { Provider } from "../../provider/provider"
+import { Agent } from "../../agent/agent"
 
 const TOOL: Record<string, [string, string]> = {
   todowrite: ["Todo", UI.Style.TEXT_WARNING_BOLD],
@@ -224,7 +225,7 @@ export const RunCommand = cmd({
         await sdk.session.command({
           path: { id: sessionID },
           body: {
-            agent: args.agent || "build",
+            agent: args.agent || (await Agent.getDefault()),
             model: args.model,
             command: args.command,
             arguments: message,
@@ -235,7 +236,7 @@ export const RunCommand = cmd({
         await sdk.session.prompt({
           path: { id: sessionID },
           body: {
-            agent: args.agent || "build",
+            agent: args.agent || (await Agent.getDefault()),
             model: modelParam,
             parts: [...fileParts, { type: "text", text: message }],
           },
