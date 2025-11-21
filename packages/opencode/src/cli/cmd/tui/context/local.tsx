@@ -10,11 +10,13 @@ import { createSimpleContext } from "./helper"
 import { useToast } from "../ui/toast"
 import { Provider } from "@/provider/provider"
 import { useArgs } from "./args"
+import { useSDK } from "./sdk"
 
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
   init: () => {
     const sync = useSync()
+    const sdk = useSDK()
     const toast = useToast()
 
     function isModelValid(model: { providerID: string; modelID: string }) {
@@ -182,6 +184,17 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         recent() {
           return modelStore.recent
         },
+        list() {
+          return sync.data.provider.flatMap((provider) =>
+            Object.entries(provider.models).map(([modelID, model]) => ({
+              ...model,
+              providerID: provider.id,
+              modelID,
+              name: model.name ?? modelID,
+              provider,
+            })),
+          )
+        },
         parsed: createMemo(() => {
           const value = currentModel()
           const provider = sync.data.provider.find((x) => x.id === value.providerID)!
@@ -231,9 +244,27 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
     })
 
+    const mcp = {
+      isEnabled(name: string) {
+        const status = sync.data.mcp[name]
+        return status?.status === "connected"
+      },
+      async toggle(name: string) {
+        const status = sync.data.mcp[name]
+        if (status?.status === "disabled") {
+          // Enable: connect the MCP
+          await sdk.client.mcp.connect({ path: { name } })
+        } else {
+          // Disable: disconnect the MCP
+          await sdk.client.mcp.disconnect({ path: { name } })
+        }
+      },
+    }
+
     const result = {
       model,
       agent,
+      mcp,
     }
     return result
   },
