@@ -40,7 +40,7 @@ import type { EditTool } from "@/tool/edit"
 import type { PatchTool } from "@/tool/patch"
 import type { WebFetchTool } from "@/tool/webfetch"
 import type { TaskTool } from "@/tool/task"
-import { useKeyboard, useRenderer, useTerminalDimensions, type BoxProps, type JSX } from "@opentui/solid"
+import { useRenderer, useTerminalDimensions, type BoxProps, type JSX } from "@opentui/solid"
 import { useSDK } from "@tui/context/sdk"
 import { useCommandDialog } from "@tui/component/dialog-command"
 import { useKeybind } from "@tui/context/keybind"
@@ -49,11 +49,11 @@ import { parsePatch } from "diff"
 import { useDialog } from "../../ui/dialog"
 import { DialogMessage } from "./dialog-message"
 import type { PromptInfo } from "../../component/prompt/history"
-import { iife } from "@/util/iife"
 import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogPrompt } from "@tui/ui/dialog-prompt"
 import { DialogTimeline } from "./dialog-timeline"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
+import { DialogPermission } from "../../component/dialog-permission"
 import { Sidebar } from "./sidebar"
 import { LANGUAGE_EXTENSIONS } from "@/lsp/language"
 import parsers from "../../../../../../parsers-config.ts"
@@ -97,6 +97,24 @@ export function Session() {
   const session = createMemo(() => sync.session.get(route.sessionID)!)
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
   const permissions = createMemo(() => sync.data.permission[route.sessionID] ?? [])
+
+  // Collect permissions from current session AND all child sessions
+  const allPermissions = createMemo(() => {
+    const current = sync.data.permission[route.sessionID] ?? []
+    const children = sync.data.session.filter((x) => x.parentID === route.sessionID)
+    const childPermissions = children.flatMap((child) => {
+      const perms = sync.data.permission[child.id] ?? []
+      return perms.map((p) => ({
+        permission: p,
+        childSessionID: child.id,
+        childTitle: child.title,
+      }))
+    })
+    return [
+      ...current.map((p) => ({ permission: p, childSessionID: undefined, childTitle: undefined })),
+      ...childPermissions,
+    ]
+  })
 
   const pending = createMemo(() => {
     return messages().findLast((x) => x.role === "assistant" && !x.time.completed)?.id
@@ -170,31 +188,29 @@ export function Session() {
   let scroll: ScrollBoxRenderable
   let prompt: PromptRef
   const keybind = useKeybind()
+  let activePermissionDialog: string | null = null
 
-  useKeyboard((evt) => {
+  createEffect(() => {
+    const first = allPermissions()[0]
+    if (!first) {
+      activePermissionDialog = null
+      return
+    }
+    if (activePermissionDialog === first.permission.id) return
     if (dialog.stack.length > 0) return
 
-    const first = permissions()[0]
-    if (first) {
-      const response = iife(() => {
-        if (evt.name === "return") return "once"
-        if (evt.name === "a") return "always"
-        if (evt.name === "d") return "reject"
-        if (evt.name === "escape") return "reject"
-        return
+    activePermissionDialog = first.permission.id
+    DialogPermission.show(dialog, first.permission, (response: "once" | "always" | "reject") => {
+      sdk.client.postSessionIdPermissionsPermissionId({
+        path: {
+          permissionID: first.permission.id,
+          id: first.childSessionID ?? route.sessionID,
+        },
+        body: {
+          response: response,
+        },
       })
-      if (response) {
-        sdk.client.postSessionIdPermissionsPermissionId({
-          path: {
-            permissionID: first.id,
-            id: route.sessionID,
-          },
-          body: {
-            response: response,
-          },
-        })
-      }
-    }
+    })
   })
 
   function toBottom() {
@@ -872,7 +888,7 @@ export function Session() {
             <box flexShrink={0}>
               <Prompt
                 ref={(r) => (prompt = r)}
-                disabled={permissions().length > 0}
+                disabled={allPermissions().length > 0}
                 onSubmit={() => {
                   toBottom()
                 }}
@@ -1129,14 +1145,11 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
     const metadata = props.part.state.status === "pending" ? {} : (props.part.state.metadata ?? {})
     const input = props.part.state.input ?? {}
     const container = ToolRegistry.container(props.part.tool)
-    const permissions = sync.data.permission[props.message.sessionID] ?? []
-    const permissionIndex = permissions.findIndex((x) => x.callID === props.part.callID)
-    const permission = permissions[permissionIndex]
 
     const style: BoxProps =
-      container === "block" || permission
+      container === "block"
         ? {
-            border: permissionIndex === 0 ? (["left", "right"] as const) : (["left"] as const),
+            border: ["left"] as const,
             paddingTop: 1,
             paddingBottom: 1,
             paddingLeft: 2,
@@ -1144,7 +1157,7 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
             gap: 1,
             backgroundColor: theme.backgroundPanel,
             customBorderChars: SplitBorder.customBorderChars,
-            borderColor: permissionIndex === 0 ? theme.warning : theme.background,
+            borderColor: theme.background,
           }
         : {
             paddingLeft: 3,
@@ -1182,31 +1195,12 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
           input={input}
           tool={props.part.tool}
           metadata={metadata}
-          permission={permission?.metadata ?? {}}
+          permission={{}}
           output={props.part.state.status === "completed" ? props.part.state.output : undefined}
         />
         {props.part.state.status === "error" && (
           <box paddingLeft={2}>
             <text fg={theme.error}>{props.part.state.error.replace("Error: ", "")}</text>
-          </box>
-        )}
-        {permission && (
-          <box gap={1}>
-            <text fg={theme.text}>Permission required to run this tool:</text>
-            <box flexDirection="row" gap={2}>
-              <text>
-                <b>enter</b>
-                <span style={{ fg: theme.textMuted }}> accept</span>
-              </text>
-              <text>
-                <b>a</b>
-                <span style={{ fg: theme.textMuted }}> accept always</span>
-              </text>
-              <text>
-                <b>d</b>
-                <span style={{ fg: theme.textMuted }}> deny</span>
-              </text>
-            </box>
           </box>
         )}
       </box>
