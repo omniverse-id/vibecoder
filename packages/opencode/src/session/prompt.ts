@@ -291,6 +291,7 @@ export namespace SessionPrompt {
       // TODO: centralize "invoke tool" logic
       if (task?.type === "subtask") {
         const taskTool = await TaskTool.init()
+        const taskModel = task.model ? Provider.parseModel(task.model) : model
         const assistantMessage = (await Session.updateMessage({
           id: Identifier.ascending("message"),
           role: "assistant",
@@ -308,8 +309,8 @@ export namespace SessionPrompt {
             reasoning: 0,
             cache: { read: 0, write: 0 },
           },
-          modelID: model.modelID,
-          providerID: model.providerID,
+          modelID: taskModel.modelID,
+          providerID: taskModel.providerID,
           time: {
             created: Date.now(),
           },
@@ -327,6 +328,8 @@ export namespace SessionPrompt {
               prompt: task.prompt,
               description: task.description,
               subagent_type: task.agent,
+              returnPrompt: task.returnPrompt,
+              model: task.model,
             },
             time: {
               start: Date.now(),
@@ -339,6 +342,8 @@ export namespace SessionPrompt {
               prompt: task.prompt,
               description: task.description,
               subagent_type: task.agent,
+              returnPrompt: task.returnPrompt,
+              model: task.model,
             },
             {
               agent: task.agent,
@@ -1301,7 +1306,7 @@ export namespace SessionPrompt {
   export async function command(input: CommandInput) {
     log.info("command", input)
     const command = await Command.get(input.command)
-    const agentName = command.agent ?? input.agent ?? "build"
+    const agentName = input.agent ?? "build"
 
     const raw = input.arguments.match(argsRegex) ?? []
     const args = raw.map((arg) => arg.replace(quoteTrimRegex, ""))
@@ -1339,28 +1344,20 @@ export namespace SessionPrompt {
     }
     template = template.trim()
 
-    const model = await (async () => {
-      if (command.model) {
-        return Provider.parseModel(command.model)
-      }
-      if (command.agent) {
-        const cmdAgent = await Agent.get(command.agent)
-        if (cmdAgent.model) {
-          return cmdAgent.model
-        }
-      }
-      if (input.model) return Provider.parseModel(input.model)
-      return await lastModel(input.sessionID)
-    })()
     const agent = await Agent.get(agentName)
+    const model = input.model ? Provider.parseModel(input.model) : (agent.model ?? (await lastModel(input.sessionID)))
+
+    const cmdAgent = command.agent ? await Agent.get(command.agent) : agent
 
     const parts =
-      (agent.mode === "subagent" && command.subtask !== false) || command.subtask === true
+      (cmdAgent.mode === "subagent" && command.subtask !== false) || command.subtask === true
         ? [
             {
               type: "subtask" as const,
-              agent: agent.name,
+              agent: cmdAgent.name,
               description: command.description ?? "",
+              returnPrompt: command.returnPrompt,
+              model: command.model,
               // TODO: how can we make task tool accept a more complex input?
               prompt: await resolvePromptParts(template).then((x) => x.find((y) => y.type === "text")?.text ?? ""),
             },
