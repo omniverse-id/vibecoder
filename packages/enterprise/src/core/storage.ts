@@ -66,6 +66,8 @@ export namespace Storage {
     const bucket = process.env.OPENCODE_STORAGE_BUCKET!
     const client = new S3Client({
       region: process.env.OPENCODE_STORAGE_REGION,
+      endpoint: process.env.OPENCODE_STORAGE_ENDPOINT,
+      forcePathStyle: !!process.env.OPENCODE_STORAGE_ENDPOINT,
       credentials: process.env.OPENCODE_STORAGE_ACCESS_KEY_ID
         ? {
             accessKeyId: process.env.OPENCODE_STORAGE_ACCESS_KEY_ID!,
