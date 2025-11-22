@@ -5,6 +5,7 @@ import {
   type AuthenticateRequest,
   type AuthMethod,
   type CancelNotification,
+  type ClientCapabilities,
   type InitializeRequest,
   type InitializeResponse,
   type LoadSessionRequest,
@@ -12,11 +13,15 @@ import {
   type PermissionOption,
   type PlanEntry,
   type PromptRequest,
+  type ReadTextFileRequest,
+  type ReadTextFileResponse,
   type SetSessionModelRequest,
   type SetSessionModeRequest,
   type SetSessionModeResponse,
   type ToolCallContent,
   type ToolKind,
+  type WriteTextFileRequest,
+  type WriteTextFileResponse,
 } from "@agentclientprotocol/sdk"
 import { Log } from "../util/log"
 import { ACPSessionManager } from "./session"
@@ -25,11 +30,11 @@ import { Provider } from "../provider/provider"
 import { Installation } from "@/installation"
 import { MessageV2 } from "@/session/message-v2"
 import { Config } from "@/config/config"
-import { MCP } from "@/mcp"
 import { Todo } from "@/session/todo"
 import { z } from "zod"
 import { LoadAPIKeyError } from "ai"
 import type { OpencodeClient } from "@opencode-ai/sdk"
+import { FileSystemDelegate } from "../tool/delegate"
 
 export namespace ACP {
   const log = Log.create({ service: "acp-agent" })
@@ -51,12 +56,40 @@ export namespace ACP {
     private config: ACPConfig
     private sdk: OpencodeClient
     private sessionManager
+    private clientCapabilities?: ClientCapabilities
 
     constructor(connection: AgentSideConnection, config: ACPConfig) {
       this.connection = connection
       this.config = config
       this.sdk = config.sdk
       this.sessionManager = new ACPSessionManager(this.sdk)
+    }
+
+    private registerACPTools(sessionID: string) {
+      const { readTextFile, writeTextFile } = this.clientCapabilities?.fs ?? {}
+      const delegate: FileSystemDelegate = {
+        ...(readTextFile && {
+          read: async (path, options) => {
+            const res = await this.readTextFile({
+              sessionId: sessionID,
+              path,
+              line: options?.offset,
+              limit: options?.limit,
+            })
+            return res.content
+          },
+        }),
+        ...(writeTextFile && {
+          write: async (path, content) => {
+            await this.writeTextFile({
+              sessionId: sessionID,
+              path,
+              content,
+            })
+          },
+        }),
+      }
+      FileSystemDelegate.register(sessionID, delegate)
     }
 
     private setupEventSubscriptions(session: ACPSessionState) {
@@ -336,6 +369,7 @@ export namespace ACP {
 
     async initialize(params: InitializeRequest): Promise<InitializeResponse> {
       log.info("initialize", { protocolVersion: params.protocolVersion })
+      this.clientCapabilities = params.clientCapabilities
 
       const authMethod: AuthMethod = {
         description: "Run `opencode auth login` in the terminal",
@@ -397,6 +431,7 @@ export namespace ACP {
         })
 
         this.setupEventSubscriptions(state)
+        this.registerACPTools(sessionId)
 
         return {
           sessionId,
@@ -710,6 +745,16 @@ export namespace ACP {
           directory: session.cwd,
         },
       })
+    }
+
+    async readTextFile(params: ReadTextFileRequest): Promise<ReadTextFileResponse> {
+      log.debug("readTextFile", { path: params.path, sessionId: params.sessionId })
+      return await this.connection.readTextFile(params)
+    }
+
+    async writeTextFile(params: WriteTextFileRequest): Promise<WriteTextFileResponse> {
+      log.debug("writeTextFile", { path: params.path, sessionId: params.sessionId })
+      return await this.connection.writeTextFile(params)
     }
   }
 
