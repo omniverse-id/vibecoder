@@ -43,6 +43,11 @@ export function Prompt(props: PromptProps) {
   let input: TextareaRenderable
   let anchor: BoxRenderable
   let autocomplete: AutocompleteRef
+  let unmounting = false
+
+  onCleanup(() => {
+    unmounting = true
+  })
 
   const keybind = useKeybind()
   const local = useLocal()
@@ -247,6 +252,7 @@ export function Prompt(props: PromptProps) {
   })
 
   sdk.event.on(TuiEvent.PromptAppend.type, (evt) => {
+    if (unmounting) return
     input.insertText(evt.properties.text)
   })
 
@@ -387,6 +393,7 @@ export function Prompt(props: PromptProps) {
     if (props.disabled) return
     if (autocomplete.visible) return
     if (!store.prompt.input) return
+    if (unmounting) return
     const sessionID = props.sessionID
       ? props.sessionID
       : await (async () => {
@@ -476,7 +483,7 @@ export function Prompt(props: PromptProps) {
       })
     }
     history.append(store.prompt)
-    input.extmarks.clear()
+    if (!unmounting) input.extmarks.clear()
     setStore("prompt", {
       input: "",
       parts: [],
@@ -492,11 +499,12 @@ export function Prompt(props: PromptProps) {
           sessionID,
         })
       }, 50)
-    input.clear()
+    if (!unmounting) input.clear()
   }
   const exit = useExit()
 
   async function pasteImage(file: { filename?: string; content: string; mime: string }) {
+    if (unmounting) return
     const currentOffset = input.visualCursor.offset
     const extmarkStart = currentOffset
     const count = store.prompt.parts.filter((x) => x.type === "file").length

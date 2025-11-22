@@ -205,7 +205,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           if (!val) return
           setModelStore("model", agent.current().name, { ...val })
         },
-        set(model: { providerID: string; modelID: string }, options?: { recent?: boolean }) {
+        async set(model: { providerID: string; modelID: string }, options?: { recent?: boolean }) {
+          let shouldWrite = false
           batch(() => {
             if (!isModelValid(model)) {
               toast.show({
@@ -220,14 +221,17 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               const uniq = uniqueBy([model, ...modelStore.recent], (x) => x.providerID + x.modelID)
               if (uniq.length > 5) uniq.pop()
               setModelStore("recent", uniq)
-              Bun.write(
-                file,
-                JSON.stringify({
-                  recent: modelStore.recent,
-                }),
-              )
+              shouldWrite = true
             }
           })
+          if (shouldWrite) {
+            await Bun.write(
+              file,
+              JSON.stringify({
+                recent: modelStore.recent,
+              }),
+            ).catch(() => {})
+          }
         },
       }
     })
