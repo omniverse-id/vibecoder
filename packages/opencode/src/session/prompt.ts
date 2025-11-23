@@ -805,9 +805,24 @@ export namespace SessionPrompt {
       model: input.model ?? agent.model ?? (await lastModel(input.sessionID)),
     }
 
+    const history = await MessageV2.filterCompacted(MessageV2.stream(input.sessionID))
+    const loaded = new Set<string>()
+    for (const msg of history) {
+      for (const part of msg.parts) {
+        if (part.type === "file") {
+          const filepath = fileURLToPath(part.url)
+          loaded.add(filepath)
+        }
+      }
+    }
+
     const parts = await Promise.all(
       input.parts.map(async (part): Promise<MessageV2.Part[]> => {
         if (part.type === "file") {
+          const filepath = fileURLToPath(part.url)
+          if (loaded.has(filepath)) return []
+          loaded.add(filepath)
+
           const url = new URL(part.url)
           switch (url.protocol) {
             case "data:":
